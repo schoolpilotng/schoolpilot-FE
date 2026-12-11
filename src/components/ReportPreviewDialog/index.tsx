@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
     Dialog,
     DialogTitle,
@@ -11,6 +11,7 @@ import {
     Typography,
     Stack,
     Tooltip,
+    Alert,
     useMediaQuery,
     useTheme,
 } from "@mui/material";
@@ -18,17 +19,14 @@ import CloseIcon from "@mui/icons-material/Close";
 import PrintIcon from "@mui/icons-material/Print";
 import DownloadIcon from "@mui/icons-material/Download";
 import OpenInNewIcon from "@mui/icons-material/OpenInNew";
+import PictureAsPdfIcon from "@mui/icons-material/PictureAsPdf";
 
 interface ReportPreviewDialogProps {
     open: boolean;
     onClose: () => void;
-    /** The PDF blob to display. Null shows a loading state. */
     blob: Blob | null;
-    /** Title shown in the dialog header. */
     title?: string;
-    /** Optional: allow the user to download the file too. */
     allowDownload?: boolean;
-    /** Optional suggested filename (used if download enabled). */
     fileName?: string;
 }
 
@@ -43,10 +41,8 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
     const theme = useTheme();
     const isMobile = useMediaQuery(theme.breakpoints.down("sm"));
 
-    // Object URL for the PDF
     const [objectUrl, setObjectUrl] = useState<string | null>(null);
 
-    // Create/revoke object URL when blob changes or dialog closes
     useEffect(() => {
         if (!open || !blob) {
             setObjectUrl(null);
@@ -61,11 +57,8 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
         };
     }, [open, blob]);
 
-    // Print via a hidden iframe so we don't navigate away
     const handlePrint = () => {
         if (!objectUrl) return;
-
-        // Open the PDF in a hidden iframe and call print() on it
         const iframe = document.createElement("iframe");
         iframe.style.position = "fixed";
         iframe.style.right = "0";
@@ -80,8 +73,6 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
             setTimeout(() => {
                 iframe.contentWindow?.focus();
                 iframe.contentWindow?.print();
-
-                // Clean up after the print dialog closes
                 const cleanup = () => {
                     window.removeEventListener("focus", cleanup);
                     setTimeout(() => {
@@ -103,7 +94,14 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
 
     const handleOpenInNewTab = () => {
         if (!objectUrl) return;
-        window.open(objectUrl, "_blank");
+        // On mobile, opening in a new tab lets the native PDF viewer take over.
+        // _blank + noopener avoids popup blockers and is what mobile browsers
+        // use to route to their system PDF viewer.
+        const win = window.open(objectUrl, "_blank", "noopener,noreferrer");
+        if (!win) {
+            // Popup blocked — fall back to download
+            handleDownload();
+        }
     };
 
     return (
@@ -123,7 +121,6 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                 },
             }}
         >
-            {/* Header */}
             <DialogTitle
                 sx={{
                     display: "flex",
@@ -136,7 +133,11 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                 }}
             >
                 <Stack direction="row" spacing={1} alignItems="center">
-                    <Typography variant="h6" fontWeight={700} sx={{ fontSize: { xs: "1rem", sm: "1.1rem" } }}>
+                    <Typography
+                        variant="h6"
+                        fontWeight={700}
+                        sx={{ fontSize: { xs: "1rem", sm: "1.1rem" } }}
+                    >
                         {title}
                     </Typography>
                 </Stack>
@@ -144,7 +145,11 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                 <Stack direction="row" spacing={0.5} alignItems="center">
                     <Tooltip title="Open in new tab">
                         <span>
-                            <IconButton size="small" onClick={handleOpenInNewTab} disabled={!objectUrl}>
+                            <IconButton
+                                size="small"
+                                onClick={handleOpenInNewTab}
+                                disabled={!objectUrl}
+                            >
                                 <OpenInNewIcon fontSize="small" />
                             </IconButton>
                         </span>
@@ -152,7 +157,11 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
 
                     <Tooltip title="Print">
                         <span>
-                            <IconButton size="small" onClick={handlePrint} disabled={!objectUrl}>
+                            <IconButton
+                                size="small"
+                                onClick={handlePrint}
+                                disabled={!objectUrl}
+                            >
                                 <PrintIcon fontSize="small" />
                             </IconButton>
                         </span>
@@ -161,7 +170,11 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                     {allowDownload && (
                         <Tooltip title="Download">
                             <span>
-                                <IconButton size="small" onClick={handleDownload} disabled={!objectUrl}>
+                                <IconButton
+                                    size="small"
+                                    onClick={handleDownload}
+                                    disabled={!objectUrl}
+                                >
                                     <DownloadIcon fontSize="small" />
                                 </IconButton>
                             </span>
@@ -176,19 +189,111 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                 </Stack>
             </DialogTitle>
 
-            {/* Body — PDF viewer */}
             <DialogContent
                 sx={{
                     flex: 1,
                     p: 0,
-                    overflow: "hidden",
-                    backgroundColor: "#525659", // dark backdrop for the PDF viewer
+                    overflow: "auto",
+                    backgroundColor: isMobile
+                        ? theme.palette.background.default
+                        : "#525659",
                     display: "flex",
                     alignItems: "center",
                     justifyContent: "center",
                 }}
             >
-                {objectUrl ? (
+                {!objectUrl ? (
+                    <Stack alignItems="center" spacing={2}>
+                        <CircularProgress
+                            color="inherit"
+                            sx={{ color: isMobile ? "primary.main" : "#fff" }}
+                        />
+                        <Typography
+                            variant="body2"
+                            sx={{ color: isMobile ? "text.secondary" : "#fff" }}
+                        >
+                            Loading preview…
+                        </Typography>
+                    </Stack>
+                ) : isMobile ? (
+                    // ── Mobile fallback: mobile browsers can't render PDFs inline.
+                    //    Give the user explicit actions instead of a blank iframe.
+                    <Box
+                        sx={{
+                            p: 3,
+                            width: "100%",
+                            display: "flex",
+                            flexDirection: "column",
+                            alignItems: "center",
+                            gap: 2,
+                        }}
+                    >
+                        <Box
+                            sx={{
+                                width: 80,
+                                height: 80,
+                                borderRadius: "50%",
+                                bgcolor: `${theme.palette.primary.main}15`,
+                                display: "flex",
+                                alignItems: "center",
+                                justifyContent: "center",
+                                    mb: 1,
+                                }}
+                            >
+                                <PictureAsPdfIcon
+                                    sx={{
+                                        fontSize: 44,
+                                        color: theme.palette.primary.main,
+                                    }}
+                                />
+                            </Box>
+
+                            <Typography
+                                variant="h6"
+                                fontWeight={700}
+                                textAlign="center"
+                            >
+                                {title}
+                            </Typography>
+
+                            <Alert severity="info" sx={{ mb: 1 }}>
+                                Mobile browsers can't preview PDFs inline. Open
+                                the report in your device's PDF viewer, or download
+                                it to view later.
+                            </Alert>
+
+                            <Button
+                                variant="contained"
+                                startIcon={<OpenInNewIcon />}
+                                onClick={handleOpenInNewTab}
+                                fullWidth
+                                sx={{ textTransform: "none", fontWeight: 600 }}
+                            >
+                                Open PDF
+                            </Button>
+
+                            <Button
+                                variant="outlined"
+                                startIcon={<DownloadIcon />}
+                                onClick={handleDownload}
+                                fullWidth
+                                sx={{ textTransform: "none", fontWeight: 600 }}
+                            >
+                                Download PDF
+                            </Button>
+
+                            <Button
+                                variant="text"
+                                startIcon={<PrintIcon />}
+                                onClick={handlePrint}
+                                fullWidth
+                                sx={{ textTransform: "none" }}
+                            >
+                                Print
+                            </Button>
+                        </Box>
+                    ) : (
+                        // ── Desktop: iframe works perfectly, keep it.
                     <iframe
                         src={objectUrl}
                         title={title}
@@ -198,18 +303,10 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                             border: "none",
                             display: "block",
                         }}
-                    />
-                ) : (
-                    <Stack alignItems="center" spacing={2}>
-                        <CircularProgress color="inherit" sx={{ color: "#fff" }} />
-                        <Typography variant="body2" sx={{ color: "#fff" }}>
-                            Loading preview…
-                        </Typography>
-                    </Stack>
+                            />
                 )}
             </DialogContent>
 
-            {/* Footer */}
             <DialogActions
                 sx={{
                     borderTop: `1px solid ${theme.palette.divider}`,
@@ -219,11 +316,16 @@ const ReportPreviewDialog: React.FC<ReportPreviewDialogProps> = ({
                 }}
             >
                 <Typography variant="caption" color="text.secondary">
-                    Preview only — no file has been downloaded.
+                    {isMobile
+                        ? "Use the buttons above to open or download the report."
+                        : "Preview only — no file has been downloaded."}
                 </Typography>
 
                 <Stack direction="row" spacing={1}>
-                    <Button onClick={onClose} sx={{ textTransform: "none", fontWeight: 600 }}>
+                    <Button
+                        onClick={onClose}
+                        sx={{ textTransform: "none", fontWeight: 600 }}
+                    >
                         Close
                     </Button>
                     <Button
